@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.0)
+project(vbx_dump)
+set(CMAKE_CXX_STANDARD 14)
+find_package(catkin_simple REQUIRED)
+catkin_simple(ALL_DEPS_REQUIRED)
+cs_add_executable(vbx_dump vbx_dump.cc)
+cs_install()
+cs_export()

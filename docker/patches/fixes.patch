@@ -1,0 +1,37 @@
+diff --git a/vdbblox_ros/src/core/TSDFMap.cpp b/vdbblox_ros/src/core/TSDFMap.cpp
+index 543242f..d8af231 100644
+--- a/vdbblox_ros/src/core/TSDFMap.cpp
++++ b/vdbblox_ros/src/core/TSDFMap.cpp
+@@ -856,7 +856,8 @@ void vdbblox_core::TSDFMap::UpdateTSDFCallback( const vdbblox_tools::Transformat
+             for (std::size_t idx = r.begin(); idx != r.end(); ++idx) {
+ 
+                 // Transform the point to the camera frame
+-                const Eigen::Vector3f point_C = (T_C_G * points_G[idx].cast<double>()).cast<float>();
++                const Eigen::Vector3f offset(tsdf_cfg_.offset_x_, tsdf_cfg_.offset_y_, tsdf_cfg_.offset_z_);
++                const Eigen::Vector3f point_C = (T_C_G * (points_G[idx] - offset).cast<double>()).cast<float>();
+                 if (!point_C.allFinite()) ROS_ERROR("Point_C = T_C_G * points_G[idx] is invalid!");
+                 // Transform the normal to the world frame
+                 const Eigen::Vector3f normal_G = (T_G_C.getRotationMatrix() * normals_C[idx].cast<double>()).cast<float>();
+@@ -968,6 +969,7 @@ void vdbblox_core::TSDFMap::UpdateTSDFCallback( const vdbblox_tools::Transformat
+             if (pTSDFVDBGridAcc.isValueOn(update_voxel.coord)) cell = pTSDFVDBGridAcc.getValue(update_voxel.coord);
+             // update the voxel tsdf 
+             const float new_weight = update_voxel.weight + cell.weight;
++            if (new_weight < vdbblox_tools::kFloatEpsilon) continue;  // 0 / 0 would leave a NaN in the voxel for good
+             float new_tsdf = (cell.tsdf * cell.weight + update_voxel.tsdf * update_voxel.weight) / (new_weight);
+             cell.tsdf = new_tsdf;
+             cell.tsdf = std::min(cell.tsdf, tsdf_cfg_.sdf_trunc_);
+diff --git a/vdbblox_ros/src/tools/MarchingCubes.cpp b/vdbblox_ros/src/tools/MarchingCubes.cpp
+index 23b3373..158b707 100644
+--- a/vdbblox_ros/src/tools/MarchingCubes.cpp
++++ b/vdbblox_ros/src/tools/MarchingCubes.cpp
+@@ -72,9 +72,9 @@ vdbblox_core::TSDFMap::ExtractTriangleMesh(bool fill_holes, float min_weight) co
+         int cube_index = 0;
+         float f[8];
+         const openvdb::Coord& voxel = iter.getCoord();
+-        const vdbblox_core::TSDFCell& value = *iter;
+         for (int i = 0; i < 8; ++i) {
+             openvdb::Coord idx = voxel + openvdb::shift[i];
++            const vdbblox_core::TSDFCell& value = pTSDFVDBGridAcc.getValue(idx);
+             if (!fill_holes) {
+                 if (value.weight == 0.0f) {
+                     cube_index = 0;

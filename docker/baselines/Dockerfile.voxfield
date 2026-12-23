@@ -1,0 +1,36 @@
+# Baselines for the comparison with VDBblox: the Voxfield repository ships four mappers behind one
+# interface (voxblox_server, fiesta_server, voxedt_server = VDB-EDT's algorithm, voxfield_server).
+#   docker build --progress=plain -t vdbblox:baselines -f docker/baselines/Dockerfile.voxfield docker
+FROM osrf/ros:noetic-desktop-full
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-c"]
+RUN for f in $(grep -rl 'snapshots.ros.org' /etc/apt/sources.list.d/ || true); do rm -f "$f"; done \
+    && apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+       -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros/ubuntu focal main" \
+       > /etc/apt/sources.list.d/ros-latest.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+       git python3-catkin-tools libgoogle-glog-dev libgflags-dev libprotobuf-dev protobuf-compiler \
+       autoconf automake libtool python3-scipy \
+    && rm -rf /var/lib/apt/lists/*
+ARG JOBS=2
+WORKDIR /ws/src
+RUN set -e; for r in catkin/catkin_simple ethz-asl/eigen_catkin ethz-asl/eigen_checks ethz-asl/gflags_catkin \
+      ethz-asl/glog_catkin ethz-asl/minkindr ethz-asl/minkindr_ros ethz-asl/protobuf_catkin; do \
+      git clone -q --depth 1 "https://github.com/$r.git"; done; \
+    git clone -q https://github.com/VIS4ROB-lab/voxfield.git && git -C voxfield checkout -q 78ee640
+# save_map of voxblox_server / voxfield_server writes only the ESDF (the TSDF line is commented out upstream):
+# write the TSDF as well, for the evaluation. The mapping code is untouched.
+RUN sed -i 's/^  bool success = true;$/  bool success = TsdfServer::saveMap(file_path);/' voxfield/voxblox_ros/src/voxblox_server.cc \
+    && sed -i 's/^  bool success = true;$/  bool success = NpTsdfServer::saveMap(file_path);/' voxfield/voxblox_ros/src/voxfield_server.cc \
+    && test 2 = "$(grep -l 'success = .*TsdfServer::saveMap(file_path);' voxfield/voxblox_ros/src/vox{blox,field}_server.cc | wc -l)"
+COPY baselines/vbx_dump /ws/src/vbx_dump
+COPY . /ws/docker
+RUN cp vbx_dump/build.cmake vbx_dump/CMakeLists.txt && source /opt/ros/noetic/setup.bash && cd /ws && catkin init \
+    && catkin config --extend /opt/ros/noetic -DCMAKE_BUILD_TYPE=Release \
+    && catkin build --no-status -p1 -j"$JOBS" voxblox_ros vbx_dump --make-args -j"$JOBS" \
+    && chmod +x /ws/docker/*.sh /ws/docker/baselines/*.sh \
+    && useradd -m -u 1000 demo && mkdir -p /data /out && chown demo:demo /data /out
+USER demo
+CMD ["/ws/docker/baselines/run_baseline.sh"]
